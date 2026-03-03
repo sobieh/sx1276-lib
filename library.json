@@ -1,0 +1,18 @@
+{
+  "name": "radio-sx1276",
+  "authors": [
+    {
+      "name": "sobieh",
+      "url": "https://github.com/sobieh"
+    }
+  ],
+  "version": "0.1.0",
+  "description": "SX1276 radio driver for Arduino-compatible frameworks.",
+  "keywords": ["sx1276", "lora", "fsk", "ook", "radio"],
+  "frameworks": ["arduino"],
+  "platforms": "*",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "include"
+  }
+}
