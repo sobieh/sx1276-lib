@@ -9,6 +9,11 @@
   "version": "0.1.0",
   "description": "SX1276 radio driver for Arduino-compatible frameworks.",
   "keywords": ["sx1276", "lora", "fsk", "ook", "radio"],
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sobieh/sx1276-lib.git"
+  },
   "frameworks": ["arduino"],
   "platforms": "*",
   "build": {
