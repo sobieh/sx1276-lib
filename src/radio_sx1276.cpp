@@ -825,6 +825,7 @@ RadioSX1276::Status RadioSX1276::set_lora_spreading_factor(SpreadingFactor sf)
         cfg.raw = read_reg(Register::LR_MODEM_CONFIG1);
         cfg.bits.implicit_header_mode_on = 1;
         write_reg(Register::LR_MODEM_CONFIG1, cfg.raw);
+        m_rf_packet_type = PacketType::Fixed;
     }
     else
     {
