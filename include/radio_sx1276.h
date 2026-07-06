@@ -123,7 +123,7 @@ class RadioSX1276
             FSK_PACKET_CONFIG2    = 0x31,
             FSK_PAYLOAD_LENGTH    = 0x32,
             FSK_NODE_ADDRESS      = 0x33,
-            FSK_BROADCAST_ADRS    = 0x34,
+            FSK_BROADCAST_ADDR    = 0x34,
             FSK_FIFO_THRESH       = 0x35,
             FSK_SEQ_CONFIG1       = 0x36,
             FSK_SEQ_CONFIG2       = 0x37,
