@@ -706,7 +706,7 @@ void RadioSX1276::handle_dio0_irq()
             clear_lora_irq_flags(LoRaIrqFlag_TxDone);
             if (on_packet_sent) on_packet_sent();
         }
-        else if (flags & LoRaIrqFlag_RxDone)
+        if (flags & LoRaIrqFlag_RxDone)
         {
             bool crc_error = (flags & LoRaIrqFlag_PayloadCrcError) != 0;
             clear_lora_irq_flags(LoRaIrqFlag_RxDone | LoRaIrqFlag_PayloadCrcError);
@@ -717,7 +717,7 @@ void RadioSX1276::handle_dio0_irq()
     {
         uint8_t flags2 = read_reg(Register::FSK_IRQ_FLAGS2);
         if      (flags2 & IrqFlag2_PacketSent   && on_packet_sent)   on_packet_sent();
-        else if (flags2 & IrqFlag2_PayloadReady && on_payload_ready) on_payload_ready();
+        if (flags2 & IrqFlag2_PayloadReady && on_payload_ready) on_payload_ready();
     }
 }
 
