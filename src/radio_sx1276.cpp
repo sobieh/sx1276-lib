@@ -190,7 +190,8 @@ RadioSX1276::Status RadioSX1276::set_modulation(Modulation mod)
     // Update cached modulation before standby() so wait_for_modeready()/set_mode()
     // poll the register set that matches the mode we just switched into.
     m_rf_modulation = mod;
-    standby();
+    if (!standby())
+        return Status::Mode_Transition_Failed;
 
     if (mod != Modulation::LoRa)
         set_dio0_mode(Dio0Mode::PayloadReady_PacketSent);
