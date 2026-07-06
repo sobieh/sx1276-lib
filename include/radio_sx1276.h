@@ -643,6 +643,7 @@ class RadioSX1276
         uint16_t      m_rf_fixed_packet_length;
         LoRaBandwidth m_rf_lora_bw;
         SpreadingFactor m_rf_sf;
+        bool           m_lora_agc_enabled = true;
 
         void (*on_packet_sent)()    = nullptr;
         void (*on_payload_ready)()  = nullptr;

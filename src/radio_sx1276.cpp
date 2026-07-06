@@ -294,6 +294,7 @@ RadioSX1276::Status RadioSX1276::set_lna(uint8_t gain, bool boost_hf)
         cfg.raw = read_reg(Register::LR_MODEM_CONFIG3);
         cfg.bits.agc_auto_on = 0;
         write_reg(Register::LR_MODEM_CONFIG3, cfg.raw);
+        m_lora_agc_enabled = false;
     }
     else
     {
@@ -1089,7 +1090,7 @@ void RadioSX1276::_update_low_data_rate_optimize()
     RegModemConfig3 reg;
     reg.raw = read_reg(Register::LR_MODEM_CONFIG3);
     reg.bits.low_data_rate_optimize = enable ? 1 : 0;
-    reg.bits.agc_auto_on = 1;  // LoRa mode reset default is 0; explicitly enable AGC
+    reg.bits.agc_auto_on = m_lora_agc_enabled ? 1 : 0;
     write_reg(Register::LR_MODEM_CONFIG3, reg.raw);
 }
 
