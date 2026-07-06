@@ -513,7 +513,7 @@ class RadioSX1276
         {
             PayloadReady_PacketSent = 0b00,
             CrcOk                   = 0b01,
-            TempChange_LowBat       = 0b11
+            TempChange_LowBat       = 0b10
         };
 
         enum class Dio1Mode : uint8_t
