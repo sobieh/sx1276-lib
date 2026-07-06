@@ -1103,7 +1103,7 @@ uint8_t RadioSX1276::calculate_bandwidth(float bandwidth)
         for (int8_t m = 2; m >= 0; m--)
         {
             float point = RF_CRYSTAL_FREQ_HZ / (((4 * m) + 16) * ((uint32_t)1 << (e + 2)));
-            if (fabsf(bandwidth - ((point / 1000.0f) + 0.05f)) <= 0.5f)
+            if (fabsf(bandwidth - (point / 1000.0f)) <= 0.5f)
                 return (m << 3) | e;
         }
     }
