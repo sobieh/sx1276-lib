@@ -270,6 +270,7 @@ RadioSX1276::Status RadioSX1276::set_power(int8_t power_dbm, bool pa_boost)
         // PA_BOOST path: Pout = 17 - (15 - OutputPower) = 2 + OutputPower, spans +2..+17 dBm.
         // (+20 dBm requires RegPaDac high-power mode, not enabled here.)
         if (power_dbm < 2 || power_dbm > 17) return Status::Invalid_Power;
+        reg.bits.max_power    = 7;
         reg.bits.output_power = (uint8_t)(power_dbm - 2);
     }
 
