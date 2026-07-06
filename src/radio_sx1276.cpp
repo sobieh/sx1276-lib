@@ -11,10 +11,10 @@ RadioSX1276::RadioSX1276(SPIClass &spi, uint8_t cs_pin, uint8_t reset_pin, uint8
     , m_rf_frequency(0.0f)
     , m_rf_bitrate(0.0f)
     , m_rf_bandwidth(0.0f)
+    , m_rf_packet_type(PacketType::Variable)   // matches chip reset (PacketConfig1 = 0x90)
+    , m_rf_fixed_packet_length(0)
     , m_rf_lora_bw(LoRaBandwidth::BW_125kHz)
     , m_rf_sf(SpreadingFactor::SF7)
-    , m_rf_packet_type(PacketType::Fixed)
-    , m_rf_fixed_packet_length(0)
 {
 }
 
@@ -37,7 +37,14 @@ void RadioSX1276::init()
     op_mode.bits.modulation = RegOpMode_Modulation_FSK;
     write_reg(Register::OP_MODE, op_mode.raw);
 
-    write_reg(Register::TCXO, 0x00);
+    // Select crystal oscillator input (clear TcxoInputOn, bit 4); preserve reserved bits.
+    uint8_t tcxo = read_reg(Register::TCXO);
+    write_reg(Register::TCXO, tcxo & ~0x10);
+
+    // Explicitly set max LNA gain with HF boost (150% LNA current for HF band).
+    // LnaBoostHF default is 00 (100% current); we set 11 (150%) for better sensitivity.
+    uint8_t lna = read_reg(Register::LNA);
+    write_reg(Register::LNA, lna | 0x03);                // bits[1:0]: LnaBoostHF = 11
 
     RegPaConfig pa_config;
     pa_config.raw = 0x00;
@@ -87,15 +94,20 @@ RadioSX1276::Status RadioSX1276::setup_lora(float frequency, LoRaBandwidth bw, S
 // Radio parameters
 // =========================================================
 
+void RadioSX1276::write_frequency_reg(float frequency_mhz)
+{
+    uint32_t freq_reg = (uint32_t)((frequency_mhz * RF_DIV_EXPONENT_F) / RF_CRYSTAL_FREQ_MHZ);
+    write_reg(Register::FRF_MSB, (freq_reg >> 16) & 0xFF);
+    write_reg(Register::FRF_MID, (freq_reg >>  8) & 0xFF);
+    write_reg(Register::FRF_LSB,  freq_reg        & 0xFF);
+}
+
 RadioSX1276::Status RadioSX1276::set_frequency(float frequency_mhz)
 {
     if (frequency_mhz < RF_FREQUENCY_MIN_MHZ || frequency_mhz > RF_FREQUENCY_MAX_MHZ)
         return Status::Invalid_Frequency;
 
-    uint32_t freq_reg = (uint32_t)((frequency_mhz * RF_DIV_EXPONENT_F) / RF_CRYSTAL_FREQ_MHZ);
-    write_reg(Register::FRF_MSB, (freq_reg >> 16) & 0xFF);
-    write_reg(Register::FRF_MID, (freq_reg >>  8) & 0xFF);
-    write_reg(Register::FRF_LSB,  freq_reg        & 0xFF);
+    write_frequency_reg(frequency_mhz);
 
     RegOpMode reg;
     reg.raw = read_reg(Register::OP_MODE);
@@ -125,6 +137,8 @@ RadioSX1276::Status RadioSX1276::set_deviation(float fdev_khz)
 
 RadioSX1276::Status RadioSX1276::set_bandwidth(float bandwidth_khz)
 {
+    if (m_rf_modulation == Modulation::LoRa)
+        return Status::Unsupported_Modulation;
     if (bandwidth_khz < 2.6f || bandwidth_khz > 250.0f)
         return Status::Invalid_Bandwidth;
 
@@ -141,7 +155,9 @@ RadioSX1276::Status RadioSX1276::set_bitrate(float bitrate_kbps)
 {
     if (m_rf_modulation == Modulation::LoRa)
         return Status::Unsupported_Modulation;
-    if (bitrate_kbps <= 0.0f || bitrate_kbps > 300.0f)
+    // OOK is limited to 32.768 kbps; FSK to 300 kbps (datasheet section 4.1.1).
+    float max_bitrate = (m_rf_modulation == Modulation::OOK) ? 32.768f : 300.0f;
+    if (bitrate_kbps <= 0.0f || bitrate_kbps > max_bitrate)
         return Status::Invalid_Bitrate;
 
     uint16_t bitrate_reg = (uint16_t)roundf(RF_CRYSTAL_FREQ_KHZ / bitrate_kbps);
@@ -171,8 +187,10 @@ RadioSX1276::Status RadioSX1276::set_modulation(Modulation mod)
     }
 
     write_reg(Register::OP_MODE, op_mode.raw);
-    standby();
+    // Update cached modulation before standby() so wait_for_modeready()/set_mode()
+    // poll the register set that matches the mode we just switched into.
     m_rf_modulation = mod;
+    standby();
 
     if (mod != Modulation::LoRa)
         set_dio0_mode(Dio0Mode::PayloadReady_PacketSent);
@@ -241,11 +259,16 @@ RadioSX1276::Status RadioSX1276::set_power(int8_t power_dbm, bool pa_boost)
 
     if (!pa_boost)
     {
-        if (power_dbm < -1 || power_dbm > 13) return Status::Invalid_Power;
+        // RFO path: Pout = Pmax - (15 - OutputPower), Pmax = 10.8 + 0.6*MaxPower.
+        // Use MaxPower = 7 (Pmax = 15 dBm) so OutputPower = Pdbm + 1 spans -1..+14 dBm.
+        if (power_dbm < -1 || power_dbm > 14) return Status::Invalid_Power;
+        reg.bits.max_power    = 7;
         reg.bits.output_power = (uint8_t)(power_dbm + 1);
     }
     else
     {
+        // PA_BOOST path: Pout = 17 - (15 - OutputPower) = 2 + OutputPower, spans +2..+17 dBm.
+        // (+20 dBm requires RegPaDac high-power mode, not enabled here.)
         if (power_dbm < 2 || power_dbm > 17) return Status::Invalid_Power;
         reg.bits.output_power = (uint8_t)(power_dbm - 2);
     }
@@ -263,6 +286,22 @@ RadioSX1276::Status RadioSX1276::set_lna(uint8_t gain, bool boost_hf)
     reg.bits.lna_gain     = gain;
     reg.bits.lna_boost_hf = boost_hf ? 0b11 : 0b00;
     write_reg(Register::LNA, reg.raw);
+
+    // Manual LNA gain is ignored while AGC is enabled; disable AGC for the active modem.
+    if (m_rf_modulation == Modulation::LoRa)
+    {
+        RegModemConfig3 cfg;
+        cfg.raw = read_reg(Register::LR_MODEM_CONFIG3);
+        cfg.bits.agc_auto_on = 0;
+        write_reg(Register::LR_MODEM_CONFIG3, cfg.raw);
+    }
+    else
+    {
+        RegRxConfig cfg;
+        cfg.raw = read_reg(Register::FSK_RX_CONFIG);
+        cfg.bits.agc_auto_on = 0;
+        write_reg(Register::FSK_RX_CONFIG, cfg.raw);
+    }
     return Status::Success;
 }
 
@@ -304,6 +343,9 @@ RadioSX1276::Status RadioSX1276::set_syncword(const uint8_t *sync_word, size_t l
     if (m_rf_modulation != Modulation::LoRa)
     {
         if (length == 0 || length > 8) return Status::Invalid_SyncWord_Length;
+        // SyncValue bytes of 0x00 are not allowed (datasheet 4.2.13.2).
+        for (size_t i = 0; i < length; i++)
+            if (sync_word[i] == 0x00) return Status::Invalid_SyncWord_Length;
         for (size_t i = 0; i < length; i++)
             write_reg((Register)((uint8_t)Register::FSK_SYNC_WORD1 + i), sync_word[i]);
 
@@ -338,6 +380,10 @@ RadioSX1276::Status RadioSX1276::set_packet_type(PacketType type, uint16_t max_l
     }
     else
     {
+        // SF6 only works with implicit (fixed) header; reject explicit header at SF6.
+        if (type == PacketType::Variable && m_rf_sf == SpreadingFactor::SF6)
+            return Status::Invalid_Packet_Length;
+
         RegModemConfig1 reg;
         reg.raw = read_reg(Register::LR_MODEM_CONFIG1);
         reg.bits.implicit_header_mode_on = (type == PacketType::Fixed) ? 1 : 0;
@@ -370,6 +416,8 @@ RadioSX1276::Status RadioSX1276::set_preamble_length(uint16_t bits)
 
 RadioSX1276::Status RadioSX1276::set_image_auto_calibration(bool enable)
 {
+    if (m_rf_modulation == Modulation::LoRa)
+        return Status::Unsupported_Modulation;
     RegImageCal reg;
     reg.raw = read_reg(Register::FSK_IMAGE_CAL);
     reg.bits.auto_image_cal_on = enable ? 1 : 0;
@@ -379,6 +427,8 @@ RadioSX1276::Status RadioSX1276::set_image_auto_calibration(bool enable)
 
 RadioSX1276::Status RadioSX1276::set_rx_trigger(RxTrigger trigger, bool agc, bool afc)
 {
+    if (m_rf_modulation == Modulation::LoRa)
+        return Status::Unsupported_Modulation;
     RegRxConfig reg;
     reg.raw = read_reg(Register::FSK_RX_CONFIG);
     reg.bits.rx_trigger  = (uint8_t)trigger;
@@ -390,6 +440,8 @@ RadioSX1276::Status RadioSX1276::set_rx_trigger(RxTrigger trigger, bool agc, boo
 
 RadioSX1276::Status RadioSX1276::set_fifo_threshold(uint8_t threshold, bool tx_start_condition)
 {
+    if (m_rf_modulation == Modulation::LoRa)
+        return Status::Unsupported_Modulation;
     if (threshold > 0x7F) return Status::Invalid_Fifo_Threshold;
 
     RegFifoThresh reg;
@@ -454,6 +506,37 @@ bool RadioSX1276::start_rx()
         set_lora_dio0_mode(Dio0ModeLoRa::RxDone);
         write_reg(Register::LR_FIFO_RX_BASE_ADDR, 0x00);
         write_reg(Register::LR_FIFO_ADDR_PTR,     0x00);
+
+        // SX1276 Errata 2.3 — Receiver Spurious Reception of a LoRa Signal.
+        // Registers 0x2F/0x30 (IF frequency, undocumented) default to 0x00 but must
+        // be set per bandwidth before each RX entry; otherwise the chip can detect a
+        // LoRa preamble but fails to complete packet reception (receiver is deaf).
+        // For BW < 62.5 kHz the carrier must additionally be offset by the bandwidth.
+        // Reference: loramac-node SX1276SetRx(), AN1200.23B Section 2.3.
+        if (m_rf_lora_bw == LoRaBandwidth::BW_500kHz) {
+            uint8_t det = read_reg(Register::LR_DETECT_OPTIMIZE);
+            write_reg(Register::LR_DETECT_OPTIMIZE, det | 0x80);
+        } else {
+            uint8_t det = read_reg(Register::LR_DETECT_OPTIMIZE);
+            write_reg(Register::LR_DETECT_OPTIMIZE, det & 0x7F);  // clear bit7
+            write_reg(static_cast<Register>(0x30), 0x00);          // RegTest30
+
+            // RegTest2F value and carrier offset (MHz) per bandwidth index.
+            uint8_t reg2f;
+            float   offset_mhz = 0.0f;
+            switch (m_rf_lora_bw) {
+                case LoRaBandwidth::BW_7_8kHz:   reg2f = 0x48; offset_mhz = 0.00781f; break;
+                case LoRaBandwidth::BW_10_4kHz:  reg2f = 0x44; offset_mhz = 0.01042f; break;
+                case LoRaBandwidth::BW_15_6kHz:  reg2f = 0x44; offset_mhz = 0.01562f; break;
+                case LoRaBandwidth::BW_20_8kHz:  reg2f = 0x44; offset_mhz = 0.02083f; break;
+                case LoRaBandwidth::BW_31_25kHz: reg2f = 0x44; offset_mhz = 0.03125f; break;
+                case LoRaBandwidth::BW_41_7kHz:  reg2f = 0x44; offset_mhz = 0.04167f; break;
+                default:                         reg2f = 0x40; offset_mhz = 0.0f;     break; // 62.5/125/250 kHz
+            }
+            write_reg(static_cast<Register>(0x2F), reg2f);         // RegTest2F
+            if (offset_mhz != 0.0f)
+                write_frequency_reg(m_rf_frequency + offset_mhz);
+        }
     }
     return set_mode(RegOpMode_Mode_RX);
 }
@@ -461,7 +544,11 @@ bool RadioSX1276::start_rx()
 bool RadioSX1276::start_tx()
 {
     if (m_rf_modulation == Modulation::LoRa)
+    {
         set_lora_dio0_mode(Dio0ModeLoRa::TxDone);
+        // Undo any carrier offset applied by start_rx() for narrow-BW errata handling.
+        write_frequency_reg(m_rf_frequency);
+    }
     return set_mode(RegOpMode_Mode_TX);
 }
 
@@ -492,7 +579,8 @@ RadioSX1276::Status RadioSX1276::write_fifo(const uint8_t *buffer, size_t length
 
 RadioSX1276::Status RadioSX1276::write_fifo_prefix_length(const uint8_t *buffer, size_t length)
 {
-    if (!buffer || length == 0 || length > RF_MAX_PACKET_LENGTH_FSK) return Status::Invalid_Packet_Length;
+    // Prefix byte + payload must fit in the 64-byte FIFO (no FIFO-level refill here).
+    if (!buffer || length == 0 || length > RF_MAX_PACKET_LENGTH_FSK - 1) return Status::Invalid_Packet_Length;
     write_reg_burst_prefix(Register::FIFO, (uint8_t)length, buffer, length);
     return Status::Success;
 }
@@ -500,8 +588,13 @@ RadioSX1276::Status RadioSX1276::write_fifo_prefix_length(const uint8_t *buffer,
 RadioSX1276::Status RadioSX1276::transmit(const uint8_t *data, uint8_t length)
 {
     if (length == 0) return Status::Invalid_Packet_Length;
-    if (m_rf_modulation != Modulation::LoRa && length > RF_MAX_PACKET_LENGTH_FSK)
-        return Status::Invalid_Packet_Length;
+    if (m_rf_modulation != Modulation::LoRa)
+    {
+        // Variable mode prepends a length byte, so payload must stay under the FIFO size.
+        uint8_t fsk_max = (m_rf_packet_type == PacketType::Variable)
+                          ? (RF_MAX_PACKET_LENGTH_FSK - 1) : RF_MAX_PACKET_LENGTH_FSK;
+        if (length > fsk_max) return Status::Invalid_Packet_Length;
+    }
     if (!standby()) return Status::Mode_Transition_Failed;
 
     #ifdef RF_DEBUG
@@ -583,6 +676,7 @@ RadioSX1276::Status RadioSX1276::receive(uint8_t *buffer, size_t buffer_size, ui
 uint8_t RadioSX1276::read_irq1_flags()     { return read_reg(Register::FSK_IRQ_FLAGS1); }
 uint8_t RadioSX1276::read_irq2_flags()     { return read_reg(Register::FSK_IRQ_FLAGS2); }
 uint8_t RadioSX1276::read_lora_irq_flags() { return read_reg(Register::LR_IRQ_FLAGS);   }
+uint8_t RadioSX1276::read_raw_reg(uint8_t addr) { return read_reg(static_cast<Register>(addr)); }
 
 void RadioSX1276::clear_lora_irq_flags(uint8_t flags)
 {
@@ -633,6 +727,8 @@ void RadioSX1276::handle_dio0_irq()
 
 void RadioSX1276::set_image_calibration(bool disable_temp_monitor, bool auto_calibrate)
 {
+    // RegImageCal (0x3B) aliases the LoRa InvertIQ2 errata register; never touch it in LoRa.
+    if (m_rf_modulation == Modulation::LoRa) return;
     RegImageCal reg;
     reg.raw = read_reg(Register::FSK_IMAGE_CAL);
     reg.bits.temp_monitor_off  = disable_temp_monitor ? 1 : 0;
@@ -642,6 +738,7 @@ void RadioSX1276::set_image_calibration(bool disable_temp_monitor, bool auto_cal
 
 void RadioSX1276::start_image_calibration()
 {
+    if (m_rf_modulation == Modulation::LoRa) return;
     RegImageCal reg;
     reg.raw = read_reg(Register::FSK_IMAGE_CAL);
     reg.bits.image_cal_start = 1;
@@ -756,10 +853,11 @@ RadioSX1276::Status RadioSX1276::set_lora_coding_rate(CodingRate cr)
 RadioSX1276::Status RadioSX1276::set_lora_iq_inversion(bool enable)
 {
     if (m_rf_modulation != Modulation::LoRa) return Status::Unsupported_Modulation;
-    RegInvertIQ reg;
-    reg.raw = read_reg(Register::LR_INVERT_IQ);
-    reg.bits.invert_iq = enable ? 1 : 0;
-    write_reg(Register::LR_INVERT_IQ, reg.raw);
+    // SX1276 errata: both registers must be written to exact values.
+    // Bit0 of 0x33 must also change (0x66 for downlink RX, 0x27 for uplink TX).
+    // A read-modify-write on only bit6 leaves bit0 wrong and RX does not work.
+    write_reg(Register::LR_INVERT_IQ,          enable ? 0x66 : 0x27);
+    write_reg(static_cast<Register>(0x3B),      enable ? 0x19 : 0x1D);
     return Status::Success;
 }
 
@@ -768,13 +866,18 @@ int16_t RadioSX1276::get_packet_rssi()
     if (m_rf_modulation == Modulation::LoRa)
     {
         int16_t offset = (m_rf_frequency >= 779.0f) ? -157 : -164;
-        return offset + (int16_t)read_reg(Register::LR_PKT_RSSI_VALUE);
+        int16_t rssi   = offset + (int16_t)read_reg(Register::LR_PKT_RSSI_VALUE);
+        // For packets below the noise floor (SNR < 0) add the SNR contribution.
+        float snr = get_packet_snr();
+        if (snr < 0.0f) rssi += (int16_t)snr;
+        return rssi;
     }
     return -(int16_t)read_reg(Register::FSK_RSSI_VALUE) / 2;
 }
 
 float RadioSX1276::get_packet_snr()
 {
+    if (m_rf_modulation != Modulation::LoRa) return 0.0f;
     return (int8_t)read_reg(Register::LR_PKT_SNR_VALUE) / 4.0f;
 }
 
@@ -795,6 +898,11 @@ bool RadioSX1276::wait_for_modeready()
         }
         else
         {
+            // ModeReady is 0 in FSK sleep mode by design (synthesizer is off).
+            // Accept sleep as a valid "ready" state so FSK→LoRa transitions work.
+            RegOpMode mode_reg;
+            mode_reg.raw = read_reg(Register::OP_MODE);
+            if (mode_reg.bits.mode == RegOpMode_Mode_Sleep) return true;
             if (read_irq1_flags() & IrqFlag_ModeReady) return true;
         }
         delay(1);
@@ -897,6 +1005,21 @@ bool RadioSX1276::set_mode(RegOpMode_Mode mode)
     reg.raw = read_reg(Register::OP_MODE);
     reg.bits.mode = mode;
     write_reg(Register::OP_MODE, reg.raw);
+
+    // For LoRa mode, wait_for_modeready() only checks the modulation bit, which is
+    // already set, so it returns immediately without confirming the mode transition.
+    // Poll the mode bits directly until the chip confirms the requested mode.
+    if (m_rf_modulation == Modulation::LoRa) {
+        uint32_t start = millis();
+        while (millis() - start < 100) {
+            RegOpMode r;
+            r.raw = read_reg(Register::OP_MODE);
+            if (r.bits.mode == mode) return true;
+            delayMicroseconds(100);
+        }
+        return false;
+    }
+
     return wait_for_modeready();
 }
 
@@ -966,6 +1089,7 @@ void RadioSX1276::_update_low_data_rate_optimize()
     RegModemConfig3 reg;
     reg.raw = read_reg(Register::LR_MODEM_CONFIG3);
     reg.bits.low_data_rate_optimize = enable ? 1 : 0;
+    reg.bits.agc_auto_on = 1;  // LoRa mode reset default is 0; explicitly enable AGC
     write_reg(Register::LR_MODEM_CONFIG3, reg.raw);
 }
 

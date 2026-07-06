@@ -595,6 +595,7 @@ class RadioSX1276
         uint8_t read_irq1_flags();
         uint8_t read_irq2_flags();
         uint8_t read_lora_irq_flags();
+        uint8_t read_raw_reg(uint8_t addr);
 
         int16_t get_packet_rssi();
         float   get_packet_snr();
@@ -622,6 +623,7 @@ class RadioSX1276
         void    write_reg_burst(Register reg, const uint8_t *buffer, size_t length);
         void    write_reg_burst_prefix(Register reg, uint8_t prefix, const uint8_t *buffer, size_t length);
         void    _update_low_data_rate_optimize();
+        void    write_frequency_reg(float frequency_mhz);
         uint8_t calculate_bandwidth(float bandwidth);
 
     private:
