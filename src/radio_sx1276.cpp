@@ -821,6 +821,8 @@ RadioSX1276::Status RadioSX1276::set_lora_spreading_factor(SpreadingFactor sf)
     if (m_rf_modulation != Modulation::LoRa) return Status::Unsupported_Modulation;
 
     uint8_t sf_val = (uint8_t)sf;
+    RegModemConfig1 cfg;
+    cfg.raw = read_reg(Register::LR_MODEM_CONFIG1);
     if (sf_val == 6)
     {
         // LR_DETECT_OPTIMIZE (0x31): only bits[2:0] are defined (0x05 for SF6);
@@ -829,17 +831,23 @@ RadioSX1276::Status RadioSX1276::set_lora_spreading_factor(SpreadingFactor sf)
         uint8_t det = read_reg(Register::LR_DETECT_OPTIMIZE);
         write_reg(Register::LR_DETECT_OPTIMIZE, (det & ~0x07) | 0x05);
         write_reg(Register::LR_DETECTION_THRESHOLD, 0x0C);
-        RegModemConfig1 cfg;
-        cfg.raw = read_reg(Register::LR_MODEM_CONFIG1);
+        // SF6 mandates implicit (fixed-length) header in hardware. Do not flip the
+        // cached m_rf_packet_type to Fixed here: that would leave
+        // m_rf_fixed_packet_length at 0 and make transmit()/receive() reject every
+        // packet. The variable-length TX path writes LR_PAYLOAD_LENGTH per packet,
+        // which is exactly what implicit header expects.
         cfg.bits.implicit_header_mode_on = 1;
         write_reg(Register::LR_MODEM_CONFIG1, cfg.raw);
-        m_rf_packet_type = PacketType::Fixed;
     }
     else
     {
         uint8_t det = read_reg(Register::LR_DETECT_OPTIMIZE);
         write_reg(Register::LR_DETECT_OPTIMIZE, (det & ~0x07) | 0x03);
         write_reg(Register::LR_DETECTION_THRESHOLD, 0x0A);
+        // Restore explicit (variable-length) header when leaving SF6, in case a
+        // prior SF6 selection set the implicit-header bit.
+        cfg.bits.implicit_header_mode_on = 0;
+        write_reg(Register::LR_MODEM_CONFIG1, cfg.raw);
     }
 
     RegModemConfig2 reg;
