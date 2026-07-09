@@ -15,7 +15,11 @@ void setup()
     Serial.begin(115200);
     SPI.begin();
 
-    radio.init();
+    if (!radio.init())
+    {
+        Serial.println("SX1276 not detected (RegVersion != 0x12). Check wiring.");
+        while (true) { delay(1000); }
+    }
     radio.setup_fsk(868.0f, 4.8f, 5.0f, 10.4f);
     radio.set_packet_type(RadioSX1276::PacketType::Variable, 32);
     radio.set_syncword((const uint8_t[]){0xAA, 0xBB}, 2);

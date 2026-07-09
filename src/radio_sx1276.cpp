@@ -18,7 +18,7 @@ RadioSX1276::RadioSX1276(SPIClass &spi, uint8_t cs_pin, uint8_t reset_pin, uint8
 {
 }
 
-void RadioSX1276::init()
+bool RadioSX1276::init()
 {
     pinMode(m_cs_pin, OUTPUT);
     pinMode(m_reset_pin, OUTPUT);
@@ -30,6 +30,12 @@ void RadioSX1276::init()
     delay(10);
     digitalWrite(m_reset_pin, HIGH);
     delay(10);
+
+    // Verify the silicon is present and talking over SPI. RegVersion reads 0x12
+    // on the SX1276/77/78/79 family; anything else means no chip, wrong wiring,
+    // or a bad SPI bus, so abort setup to avoid configuring a phantom radio.
+    if (read_reg(Register::VERSION) != 0x12)
+        return false;
 
     RegOpMode op_mode;
     op_mode.raw = 0x00;
@@ -52,6 +58,7 @@ void RadioSX1276::init()
     pa_config.bits.max_power    = 0;
     pa_config.bits.output_power = 0x0F;
     write_reg(Register::PA_CONFIG, pa_config.raw);
+    return true;
 }
 
 // =========================================================

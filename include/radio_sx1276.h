@@ -541,7 +541,7 @@ class RadioSX1276
     public:
         RadioSX1276(SPIClass &spi, uint8_t cs_pin, uint8_t reset_pin, uint8_t dio0_pin, uint8_t dio1_pin);
 
-        void init();
+        bool init();
 
         Status setup_fsk(float frequency, float bitrate, float fdev, float bandwidth);
         Status setup_ook(float frequency, float bitrate, float bandwidth);

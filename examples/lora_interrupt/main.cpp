@@ -39,7 +39,11 @@ void setup()
     Serial.begin(115200);
     SPI.begin();
 
-    radio.init();
+    if (!radio.init())
+    {
+        Serial.println("SX1276 not detected (RegVersion != 0x12). Check wiring.");
+        while (true) { delay(1000); }
+    }
     radio.setup_lora(
         868.0f,
         RadioSX1276::LoRaBandwidth::BW_125kHz,
