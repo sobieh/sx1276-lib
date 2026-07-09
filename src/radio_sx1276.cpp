@@ -387,6 +387,11 @@ RadioSX1276::Status RadioSX1276::set_packet_type(PacketType type, uint16_t max_l
         if (type == PacketType::Variable && m_rf_sf == SpreadingFactor::SF6)
             return Status::Invalid_Packet_Length;
 
+        // LoRa payload length is a single 8-bit register (max 255 bytes, which is
+        // also the FIFO size). Reject anything larger instead of silently truncating.
+        if (max_length > RF_MAX_PACKET_LENGTH_LORA)
+            return Status::Invalid_Packet_Length;
+
         RegModemConfig1 reg;
         reg.raw = read_reg(Register::LR_MODEM_CONFIG1);
         reg.bits.implicit_header_mode_on = (type == PacketType::Fixed) ? 1 : 0;
