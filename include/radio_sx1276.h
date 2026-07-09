@@ -603,6 +603,7 @@ class RadioSX1276
 
         void clear_lora_irq_flags(uint8_t flags = 0xFF);
         void handle_dio0_irq();
+        void handle_dio0();
         void set_image_calibration(bool disable_temp_monitor = true, bool auto_calibrate = false);
         void start_image_calibration();
         void dump_registers();
@@ -648,4 +649,6 @@ class RadioSX1276
 
         void (*on_packet_sent)()    = nullptr;
         void (*on_payload_ready)()  = nullptr;
+
+        volatile bool m_dio0_pending = false;
 };

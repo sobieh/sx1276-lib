@@ -703,6 +703,20 @@ void RadioSX1276::set_on_payload_ready(void (*func)(void)) { on_payload_ready  =
 
 void RadioSX1276::handle_dio0_irq()
 {
+    // Called from the DIO0 pin ISR. Do NOT touch SPI here: the SPI bus may be in
+    // use in user context (e.g. transmit()/start_rx()), and an ISR transaction
+    // would tear it. Just latch the pending flag; handle_dio0() processes it from
+    // user context.
+    m_dio0_pending = true;
+}
+
+void RadioSX1276::handle_dio0()
+{
+    // Process a pending DIO0 event from user context. Safe to use SPI here.
+    if (!m_dio0_pending)
+        return;
+    m_dio0_pending = false;
+
     if (m_rf_modulation == Modulation::LoRa)
     {
         uint8_t flags = read_reg(Register::LR_IRQ_FLAGS);

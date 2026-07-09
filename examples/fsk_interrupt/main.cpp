@@ -56,6 +56,8 @@ void setup()
 
 void loop()
 {
+    radio.handle_dio0();
+
     if (packet_received)
     {
         packet_received = false;
