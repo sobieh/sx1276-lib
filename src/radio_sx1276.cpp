@@ -821,7 +821,11 @@ RadioSX1276::Status RadioSX1276::set_lora_spreading_factor(SpreadingFactor sf)
     uint8_t sf_val = (uint8_t)sf;
     if (sf_val == 6)
     {
-        write_reg(Register::LR_DETECT_OPTIMIZE,     0xC5);
+        // LR_DETECT_OPTIMIZE (0x31): only bits[2:0] are defined (0x05 for SF6);
+        // bits[7:3] are reserved and bit7 is reused by start_rx() for the 500 kHz
+        // errata path, so preserve them with a read-modify-write.
+        uint8_t det = read_reg(Register::LR_DETECT_OPTIMIZE);
+        write_reg(Register::LR_DETECT_OPTIMIZE, (det & ~0x07) | 0x05);
         write_reg(Register::LR_DETECTION_THRESHOLD, 0x0C);
         RegModemConfig1 cfg;
         cfg.raw = read_reg(Register::LR_MODEM_CONFIG1);
@@ -831,7 +835,8 @@ RadioSX1276::Status RadioSX1276::set_lora_spreading_factor(SpreadingFactor sf)
     }
     else
     {
-        write_reg(Register::LR_DETECT_OPTIMIZE,     0xC3);
+        uint8_t det = read_reg(Register::LR_DETECT_OPTIMIZE);
+        write_reg(Register::LR_DETECT_OPTIMIZE, (det & ~0x07) | 0x03);
         write_reg(Register::LR_DETECTION_THRESHOLD, 0x0A);
     }
 
