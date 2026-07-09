@@ -111,7 +111,7 @@ RadioSX1276::Status RadioSX1276::set_frequency(float frequency_mhz)
 
     RegOpMode reg;
     reg.raw = read_reg(Register::OP_MODE);
-    reg.bits.low_frequency_mode = (frequency_mhz < 520.0f) ? 1 : 0;
+    reg.bits.low_frequency_mode = (frequency_mhz < 525.0f) ? 1 : 0;
     write_reg(Register::OP_MODE, reg.raw);
 
     m_rf_frequency = frequency_mhz;
