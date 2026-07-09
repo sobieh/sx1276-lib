@@ -516,12 +516,14 @@ bool RadioSX1276::start_rx()
         // LoRa preamble but fails to complete packet reception (receiver is deaf).
         // For BW < 62.5 kHz the carrier must additionally be offset by the bandwidth.
         // Reference: loramac-node SX1276SetRx(), AN1200.23B Section 2.3.
+        //
+        // Note: only RegTest2F (0x2F) / RegTest30 (0x30) are involved. Bit7 of
+        // LR_DETECT_OPTIMIZE (0x31) is the detection-optimize MSB, NOT the 500 kHz
+        // errata flag, so it must not be touched here.
         if (m_rf_lora_bw == LoRaBandwidth::BW_500kHz) {
-            uint8_t det = read_reg(Register::LR_DETECT_OPTIMIZE);
-            write_reg(Register::LR_DETECT_OPTIMIZE, det | 0x80);
+            write_reg(static_cast<Register>(0x30), 0x00);          // RegTest30
+            write_reg(static_cast<Register>(0x2F), 0x40);          // RegTest2F (500 kHz value)
         } else {
-            uint8_t det = read_reg(Register::LR_DETECT_OPTIMIZE);
-            write_reg(Register::LR_DETECT_OPTIMIZE, det & 0x7F);  // clear bit7
             write_reg(static_cast<Register>(0x30), 0x00);          // RegTest30
 
             // RegTest2F value and carrier offset (MHz) per bandwidth index.
