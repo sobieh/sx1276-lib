@@ -261,10 +261,10 @@ RadioSX1276::Status RadioSX1276::set_power(int8_t power_dbm, bool pa_boost)
     if (!pa_boost)
     {
         // RFO path: Pout = Pmax - (15 - OutputPower), Pmax = 10.8 + 0.6*MaxPower.
-        // Use MaxPower = 7 (Pmax = 15 dBm) so OutputPower = Pdbm + 1 spans -1..+14 dBm.
-        if (power_dbm < -1 || power_dbm > 14) return Status::Invalid_Power;
+        // Use MaxPower = 7 (Pmax = 15 dBm) so Pout = OutputPower, spanning 0..+14 dBm.
+        if (power_dbm < 0 || power_dbm > 14) return Status::Invalid_Power;
         reg.bits.max_power    = 7;
-        reg.bits.output_power = (uint8_t)(power_dbm + 1);
+        reg.bits.output_power = (uint8_t)power_dbm;
     }
     else
     {
